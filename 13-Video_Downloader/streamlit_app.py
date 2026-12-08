@@ -1,7 +1,14 @@
 from pathlib import Path
+import shutil
+from urllib.parse import urlparse
 
 import streamlit as st
 import yt_dlp
+
+try:
+    from imageio_ffmpeg import get_ffmpeg_exe
+except ImportError:
+    get_ffmpeg_exe = None
 
 
 st.set_page_config(
@@ -48,9 +55,21 @@ with st.container(border=True):
         )
 
 if submitted:
-    if not url.strip():
+    video_url = url.strip()
+    parsed_url = urlparse(video_url)
+
+    if not video_url:
         st.error("Enter a video URL before downloading.", icon=":material/error:")
+    elif parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
+        st.error(
+            "Enter a valid HTTP or HTTPS video URL.",
+            icon=":material/error:",
+        )
     else:
+        ffmpeg_path = shutil.which("ffmpeg")
+        if not ffmpeg_path and get_ffmpeg_exe:
+            ffmpeg_path = get_ffmpeg_exe()
+
         if quality == "1080p":
             format_string = "bestvideo[height<=1080]+bestaudio/best[height<=1080]"
         elif quality == "720p":
@@ -60,10 +79,25 @@ if submitted:
         else:
             format_string = "bestvideo+bestaudio/best"
 
+        if not ffmpeg_path:
+            if quality == "Audio only":
+                st.error(
+                    "Audio downloads require FFmpeg. Install FFmpeg and restart the app.",
+                    icon=":material/error:",
+                )
+                st.stop()
+            format_string = "best"
+
         progress_slot = st.status("Preparing download...", expanded=True)
-        progress_bar = progress_slot.progress(0)
+        progress_bar = st.progress(0)
+        downloaded_filename = {"path": None}
 
         def progress_hook(event):
+            info = event.get("info_dict") or {}
+            filename = info.get("_filename") or event.get("filename")
+            if filename:
+                downloaded_filename["path"] = str(filename)
+
             if event["status"] == "downloading":
                 downloaded = event.get("downloaded_bytes", 0)
                 total = event.get("total_bytes") or event.get("total_bytes_estimate")
@@ -88,7 +122,14 @@ if submitted:
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
+            "restrictfilenames": True,
+            "windowsfilenames": True,
+            "retries": 3,
+            "fragment_retries": 3,
         }
+
+        if ffmpeg_path:
+            options["ffmpeg_location"] = ffmpeg_path
 
         if quality == "Audio only":
             options.pop("merge_output_format")
@@ -102,12 +143,23 @@ if submitted:
             title = "Downloaded video"
             final_path = None
 
-            with yt_dlp.YoutubeDL(options) as downloader:
-                info = downloader.extract_info(url.strip(), download=True)
+            try:
+                with yt_dlp.YoutubeDL(options) as downloader:
+                    info = downloader.extract_info(video_url, download=True)
+            except yt_dlp.utils.DownloadError as format_error:
+                if "Requested format is not available" not in str(format_error):
+                    raise
+
+                fallback_options = dict(options)
+                fallback_options["format"] = "best"
+                with yt_dlp.YoutubeDL(fallback_options) as downloader:
+                    info = downloader.extract_info(video_url, download=True)
 
             if info:
                 title = info.get("title", "Downloaded video")
-                expected_path = downloader.prepare_filename(info)
+                expected_path = (
+                    downloaded_filename["path"] or downloader.prepare_filename(info)
+                )
 
                 if quality == "Audio only":
                     final_path = Path(expected_path).with_suffix(".mp3")
@@ -162,10 +214,36 @@ if submitted:
                     icon=":material/error:",
                 )
 
-        except Exception as error:
+        except yt_dlp.utils.DownloadError as error:
+            progress_slot.update(
+                label="Download failed",
+                state="error",
+                expanded=True,
+            )
+            error_text = str(error).strip()
+            st.error(
+                "The video could not be downloaded. Check that the URL is valid "
+                "and that the site allows downloads.",
+                icon=":material/error:",
+            )
+            with st.expander("Technical details", icon=":material/build:"):
+                st.code(error_text[-4000:], language="text")
+
+        except (OSError, ValueError) as error:
             progress_slot.update(
                 label="Download failed",
                 state="error",
                 expanded=True,
             )
             st.error(str(error), icon=":material/error:")
+
+        except Exception as error:
+            progress_slot.update(
+                label="Download failed",
+                state="error",
+                expanded=True,
+            )
+            st.error(
+                f"An unexpected download error occurred: {error}",
+                icon=":material/error:",
+            )
