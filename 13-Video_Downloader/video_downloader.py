@@ -1,18 +1,6 @@
+from pathlib import Path
+import runpy
 
-import yt_dlp
 
-# Ask user for video URL
-video_url = input("Enter video URL: ")
-
-# Download settings
-options = {
-    'format': 'bestvideo+bestaudio/best',
-    'outtmpl': 'downloads/%(title)s.%(ext)s',
-    'merge_output_format': 'mp4'
-}
-
-# Download video
-with yt_dlp.YoutubeDL(options) as downloader:
-    downloader.download([video_url])
-
-print("Video download completed!")
+app_path = Path(__file__).with_name("streamlit_app.py")
+runpy.run_path(str(app_path), run_name="__main__")
