@@ -14,27 +14,34 @@ DOWNLOAD_DIR = Path(__file__).resolve().parent / "downloads"
 DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
-st.title("Video Downloader", text_alignment="center")
-st.write("Paste a supported video link and save it to your downloads.")
-st.caption("Downloads are saved in the downloads folder.")
+with st.container(horizontal_alignment="center"):
+    st.markdown("## :material/downloading:")
+    st.title("Video Downloader", text_alignment="center")
+    st.write(
+        "Paste a video link, choose a quality, and save the result to your device."
+    )
+
+st.space("small")
 
 with st.container(border=True):
     with st.form("download_form", border=False):
         url = st.text_input(
             "Video URL",
             placeholder="https://example.com/video",
-            label_visibility="collapsed",
         )
 
+        st.caption("Output quality")
         quality = st.segmented_control(
             "Quality",
             options=["Best", "1080p", "720p", "Audio only"],
             default="Best",
             selection_mode="single",
+            label_visibility="collapsed",
+            width="stretch",
         )
 
         submitted = st.form_submit_button(
-            "Download",
+            "Download video",
             icon=":material/download:",
             type="primary",
             width="stretch",
@@ -54,20 +61,16 @@ if submitted:
             format_string = "bestvideo+bestaudio/best"
 
         progress_slot = st.status("Preparing download...", expanded=True)
-        latest_filename = None
+        progress_bar = progress_slot.progress(0)
 
         def progress_hook(event):
-            global latest_filename
-
-            if event.get("info_dict") and event["info_dict"].get("_filename"):
-                latest_filename = event["info_dict"]["_filename"]
-
             if event["status"] == "downloading":
                 downloaded = event.get("downloaded_bytes", 0)
                 total = event.get("total_bytes") or event.get("total_bytes_estimate")
 
                 if total:
                     progress = downloaded / total
+                    progress_bar.progress(min(max(progress, 0.0), 1.0))
                     progress_slot.update(
                         label=f"Downloading — {progress:.1%}",
                         state="running",
@@ -96,6 +99,9 @@ if submitted:
             }]
 
         try:
+            title = "Downloaded video"
+            final_path = None
+
             with yt_dlp.YoutubeDL(options) as downloader:
                 info = downloader.extract_info(url.strip(), download=True)
 
@@ -124,20 +130,37 @@ if submitted:
                 state="complete",
                 expanded=False,
             )
-
-            st.success(f"Downloaded: {title}", icon=":material/check_circle:")
+            progress_bar.progress(1.0)
 
             if final_path and final_path.exists():
                 mime = "audio/mpeg" if quality == "Audio only" else "video/mp4"
-                with final_path.open("rb") as file:
-                    st.download_button(
-                        "Save to device",
-                        data=file,
-                        file_name=final_path.name,
-                        mime=mime,
-                        icon=":material/download:",
-                        width="stretch",
+
+                with st.container(border=True):
+                    result_icon, result_details = st.columns(
+                        [0.12, 0.88],
+                        vertical_alignment="center",
                     )
+                    with result_icon:
+                        st.markdown("## :material/check_circle:")
+                    with result_details:
+                        st.subheader(title)
+                        st.caption(f"{quality} · {final_path.name}")
+
+                    with final_path.open("rb") as file:
+                        st.download_button(
+                            "Save to device",
+                            data=file,
+                            file_name=final_path.name,
+                            mime=mime,
+                            icon=":material/download:",
+                            type="primary",
+                            width="stretch",
+                        )
+            else:
+                st.error(
+                    "The download finished, but the saved file could not be located.",
+                    icon=":material/error:",
+                )
 
         except Exception as error:
             progress_slot.update(
